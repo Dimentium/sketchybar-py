@@ -39,7 +39,7 @@ class Sketchybar:
     _icon: str = ''
     logger: logging.Logger
 
-    def __init__(self, logging_level: str = 'DEBUG'):
+    def __init__(self, logging_level: str = 'INFO'):
         self.logging_level: str = logging_level
         self.init_logging()
 
