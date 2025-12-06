@@ -15,7 +15,7 @@ class ARGB(BaseModel):
         Accepts int (0x11223344) or str ('#11223344' or '11223344')
         """
         if isinstance(value, str):
-            value = int(value.replace("#", ""), 16)
+            value = int(value.replace('#', ''), 16)
 
         processed_value = value & 0xFFFFFFFF  # Ensure 32-bit value
         super().__init__(value=processed_value, **data)
@@ -88,7 +88,7 @@ class ARGB(BaseModel):
 class Bar(BaseModel):
     color: str
     border_color: str
-    position: Literal["top", "bottom"] = "top"
+    position: Literal['top', 'bottom'] = 'top'
     height: int = 25
     notch_display_height: int = 0
     margin: int = 0
@@ -100,15 +100,15 @@ class Bar(BaseModel):
     padding_right: int = 0
     notch_width: int = 200
     notch_offset: int = 0
-    display: Literal["main", "all"] | list[int] = "main"
+    display: Literal['main', 'all'] | list[int] = 'main'
 
-    hidden: Literal["on", "off", "current"]
-    topmost: Literal["on", "off", "window"]
-    sticky: Literal["on", "off"]
-    font_smoothing: Literal["on", "off"]
-    shadow: Literal["on", "off"]
+    hidden: Literal['on', 'off', 'current']
+    topmost: Literal['on', 'off', 'window']
+    sticky: Literal['on', 'off']
+    font_smoothing: Literal['on', 'off']
+    shadow: Literal['on', 'off']
 
-    show_in_fullscreen: Literal["on", "off"]
-    drawing: Literal["on", "off"]
+    show_in_fullscreen: Literal['on', 'off']
+    drawing: Literal['on', 'off']
 
     items: Optional[list[str]] = None
