@@ -1,138 +1,169 @@
 import inspect
 import json
 import logging
+import os
 import subprocess
 import time
 from contextlib import contextmanager
 from functools import wraps
-from typing import Any, Dict, List, Literal, Optional, TypeAlias, Union
+from pprint import pformat
+from typing import Any, TypeAlias
 
-from pydantic import BaseModel
+from .core import Bar
 
-from .__about__ import __version__
-from .core import Bar, Constants, SBEvent, SBItem, SBItemRaw, flat_list, init_logging, onoff
-
-PropertyValue: TypeAlias = Union[str, int, float]
-Properties: TypeAlias = Dict[str, PropertyValue]
+__version__ = "0.2.2"
 
 
-class Sketchybar(BaseModel):
-    _event: SBEvent
-    _item: SBItem = SBItem()
-    _icon: str | None
-    _label: str | None
-    _logger: logging.Logger
+SB_ENV_VARS: list[str] = [
+    "_",
+    "BAR_NAME",
+    "INFO",
+    "NAME",
+    "SENDER",
+    "CONFIG_DIR",
+    "BUTTON",
+    "MODIFIER",
+    "SCROLL_DELTA",
+]
 
-    def __init__(self, _debug: bool = False, **data: Any):
-        super().__init__(**data)
-        self._logger = init_logging(_debug)
-        self._event = SBEvent()
+PropertyValue: TypeAlias = str | int | float
+Properties: TypeAlias = dict[str, PropertyValue]
 
-        if not self.event.name:
-            self._logger.info(f'Loading {inspect.stack()[1].filename} using Sketchybar-py  version {__version__}')
-            bar = data.get('bar', Constants.global_bar_properties)
-            default = data.get('default', Constants.default_settings_for_new_items)
-            self.do('--bar', bar)
-            self.do('--default', default)
 
-            self.post_init()
-            self.do('--update')
+class Sketchybar:
+    _: str = ""
+    info: str = ""
+    name: str = ""
+    sender: str = ""
+    _label: str = ""
+    _icon: str = ""
+    logger: logging.Logger
+
+    def __init__(self, logging_level: str = "DEBUG"):
+        self.logging_level: str = logging_level
+        self.init_logging()
+
+        for key in SB_ENV_VARS:
+            self.__setattr__(key.lower(), os.environ.get(key))
+
+        if self.name:
+            self.update()
         else:
-            self.update(self.event)
+            self.dbg("post init executed")
+            # self.logger.info("Executing post_init()")
+            self.logger.info(f"Init {__file__.split('/')[-1]} using SBar-py {__version__}")
+            print(f"Init {__file__.split('/')[-1]} using SBar-py {__version__}")
 
-    def post_init(self) -> None:
-        pass
+            method = getattr(self, "init", None)
+            if callable(method):
+                self.init()
+            else:
+                self.logger.error("method `post_init()` not found")
 
-    @property
-    def event(self):
-        return self._event
+            self.do("--update")
+            self.dbg("Forcing update", "")
 
-    @property
-    def name(self) -> str:
-        return self.event.name
+    def __repr__(self):  # pyright: ignore['override']
+        # Use __dict__ to access the instance's attributes and pretty print them.
+        return pformat(self.__dict__, indent=2)
 
-    @property
-    def item(self) -> SBItem:
-        if self.name and not self._item.name:
-            self._item._raw = self.get_item(self.name)  # type: ignore
-        return self._item
-
-    @property
-    def drawing(self) -> Literal['on', 'off'] | None:
-        return self._item.geometry.drawing
-
-    @drawing.setter
-    def drawing(self, value: Any) -> None:
-        self.set_item(self.name, f'drawing={onoff(value)}')
+    __str__ = __repr__
 
     @property
-    def icon(self) -> str | None:
+    def icon(self) -> str:
         return self._icon
 
     @icon.setter
     def icon(self, value: str) -> None:
-        visible = 'icon.drawing=on' if value else 'icon.drawing=off'
-        self.set_item(self.name, f'icon={value}', visible)
+        value = value.strip("\n")
+        visible = "icon.drawing=on" if value else "icon.drawing=off"
+        self.set_item(self.name, f"icon={value}", visible)
         self._icon = value
 
     @property
-    def label(self) -> str | None:
+    def label(self) -> str:
         return self._label
 
     @label.setter
     def label(self, value: str) -> None:
-        visible = 'label.drawing=on' if value else 'label.drawing=off'
-        self.set_item(self.name, f'label={value}', visible)
+        value = value.strip("\n")
+        visible = "label.drawing=on" if value else "label.drawing=off"
+        self.set_item(self.name, f"label={value}", visible)
         self._label = value
 
-    def dbg(self, action: str = '', *args: Any) -> None:
-        self._logger.debug(f'{action} {flat_list(args)}')
+    def flatten(self, items: Any) -> list[Any]:
+        flat_list: list[Any] = []
+        if not isinstance(items, (str, dict)):
+            for item in items:
+                if isinstance(item, (list, set)):
+                    flat_list.extend(self.flatten(item))
+                else:
+                    flat_list.append(item)
+        elif isinstance(items, dict):
+            for k, v in items.items():  # pyright: ignore
+                self.dbg("dict_parse", k, v)
+                flat_list.append(f"{k}={v}")
+        else:
+            flat_list.append(items)
+        return flat_list
+
+    def init(self):
+        pass
+
+    def dbg(self, action: str = "", *args: Any) -> None:
+        self.logger.debug(f"{self.name or 'Sketchybar'} : {action} {self.flatten(args)}")
 
     def do(self, *args: int | str | dict[Any, Any] | list[Any]) -> Any:
-        self.dbg('do:')
-        self.dbg('-- args:', args)
-        cmd = flat_list(['sketchybar'] + flat_list([flat_list(arg) for arg in args]))
-        self.dbg('-- cmd:', cmd)
+        self.dbg("    args:", args)
+        cmd = self.flatten(["sketchybar"] + self.flatten([self.flatten(arg) for arg in args]))
+        self.dbg("    runs", cmd)
         return subprocess.run(cmd, text=True, capture_output=True)
 
     def run(self, args: str) -> Any:
-        return subprocess.run(flat_list(args), shell=True, text=True, capture_output=True)
+        return subprocess.run(self.flatten(args), shell=True, text=True, capture_output=True)
 
     def add_item(self, name: str, position: str) -> None:
-        self.do('--add', 'item', name, position)
+        self.dbg("adding item ", name, position)
+        self.do("--add", "item", name, position)
+        self.do("--set", name, f"script={self._} sketchybar.py")
+        self.dbg("    item added", name)
 
-    def set_item(self, name: str | None = None, *properties: Any) -> None:
-        name = name if name else self.name
-        self.do('--set', name, flat_list(properties))
+    def set_item(self, name: str, *properties: Any) -> None:
+        self.dbg("updating item", name)
+        self.do("--set", name, self.flatten(properties))
+        self.dbg("    item updated", name)
 
-    def get_item(self, name: str | None = None) -> SBItemRaw:
-        name = name if name else self.name
-        if name:
-            result = SBItemRaw(**json.loads(self.do('--query', name).stdout.strip('\n')))
-            return result
-        return SBItemRaw()
+    def get_item(self, name: str) -> dict[Any, Any]:
+        self.dbg("query item", name)
+        return json.loads(self.do("--query", name).stdout.strip("\n"))
 
     def get_bar(self) -> Bar:
-        bar = json.loads(self.do('--query', 'bar').stdout.strip('\n'))
-        return Bar(**bar)
+        self.dbg("query bar")
+        dict = json.loads(self.do("--query", "bar").stdout.strip("\n"))
+        return Bar(**dict)
 
     def subscribe(self, name: str, *events: str | list[str]) -> None:
-        self.do('--subscribe', name, flat_list(events))
+        self.dbg("subscribing item", name, events)
+        self.do("--subscribe", name, self.flatten(events))
+        self.dbg("    item subscribed", name)
 
-    def update(self, event: SBEvent):
-        method = getattr(self, event.name, None)
+    def update(self):
+        self.dbg("updating")
+        method = getattr(self, self.name, None)
         if callable(method):
+            self.dbg(f"    method '{self.name}' found.")
             return method()
+        else:
+            self.logger.warning(f"    method '{self.name}' not found.")
 
-    # decorator
     @staticmethod
-    def AddItem(
-        enabled: Optional[bool] = True,
-        position: str = 'left',
-        icon: str = '',
-        label: str = '',
-        script: str = '',
-        subscribe: Optional[List[str]] = None,
+    def item(
+        enabled: bool | None = True,
+        position: str = "left",
+        icon: str = "",
+        label: str = "",
+        subscribe: list[str] | None = None,
+        update_freq: int = 0,
         **kwargs: Any,
     ) -> Any:
         def inner_function(f: Any) -> Any:
@@ -140,64 +171,77 @@ class Sketchybar(BaseModel):
             def innermost_function(self: Any) -> None:
                 if self.name:
                     return f(self)
-                elif not enabled:
-                    return
+                else:
+                    if not enabled:
+                        return
+                    item_name = f.__name__
+                    self.add_item(item_name, position)
+                    self.set_item(
+                        item_name,
+                        f"icon={icon or '+'}",
+                        f"label={label or item_name}",
+                    )
+                    if subscribe:
+                        self.subscribe(item_name, subscribe)
+                    if update_freq:
+                        self.set_item(item_name, [f"update_freq={update_freq}"])
 
-                item_name = f.__name__
-                self.add_item(item_name, position)
-
-                if subscribe:
-                    self.subscribe(item_name, subscribe)
-
-                if len(kwargs):
-                    self.dbg('additional arguments', len(kwargs))
-                    for key, val in kwargs.items():
-                        if key == 'properties' and isinstance(val, dict):
-                            properties: Properties = val
-                            properties['icon'] = properties.get('icon', icon)
-                            properties['label'] = properties.get('label', label)
-                            properties['script'] = script if script else self.event.script
-
-                            properties_parsed: list[PropertyValue] = list()
-
-                            for property_name, value in properties.items():
-                                properties_parsed.append(f'{property_name}={value}')
-
-                            self.set_item(item_name, properties_parsed)
+                    if len(kwargs):
+                        for key, val in kwargs.items():
+                            if key == "properties" and isinstance(val, dict):
+                                self.dbg("additional properties", len(kwargs))
+                                properties: Properties = val
+                                for property_name, value in properties.items():
+                                    self.dbg("    property", property_name, value)
+                                    self.set_item(item_name, [f"{property_name}={value}"])
 
             return innermost_function
 
         return inner_function
 
     def wrapped_methods(self):
-        return inspect.getmembers(self, predicate=lambda x: callable(x) and hasattr(x, '__wrapped__'))
+        return inspect.getmembers(self, predicate=lambda x: callable(x) and hasattr(x, "__wrapped__"))
 
     def autoload(self):
-        self.dbg('autoload initiated. items detected:', len(self.wrapped_methods()))
+        self.dbg("autoload initiated. items detected:", len(self.wrapped_methods()))
         for name, method in self.wrapped_methods():
-            self.dbg('try to load:', name)
+            self.dbg("found item definition:", name)
             method()
+
+    def init_logging(self):
+        formatter = logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+        handler = logging.StreamHandler()
+        handler.setFormatter(formatter)
+        self.logger = logging.getLogger("sketchybar-py")
+        self.logger.addHandler(handler)
+        match self.logging_level:
+            case "DEBUG" | logging.DEBUG:
+                self.logger.setLevel(logging.DEBUG)
+            case "INFO" | logging.INFO:
+                self.logger.setLevel(logging.INFO)
+            case "WARNING" | logging.WARNING:
+                self.logger.setLevel(logging.WARNING)
+            case _:
+                self.logger.setLevel(logging.NOTSET)
 
     def animate(
         self,
-        name: str | None = None,
-        curve: str = 'linear',
+        name: str = "",
+        curve: str = "linear",
         duration: int = 10,
-        animation: str = 'label.color.alpha=0.0',
-        wait: bool = True,
+        animation: str = "label.color.alpha=0.0",
     ) -> None:
         name = name if name else self.name
-        self.run(f'sketchybar --animate {curve} {duration} --set {name} {animation}')
-        if wait:
-            time.sleep(duration / 60 * 1.1)
+        self.run(f"sketchybar --animate {curve} {duration} --set {name} {animation}")
+        time.sleep(duration / 60 * 1.1)
 
     @contextmanager
     def animation(
         self,
-        curve: str = 'linear',
-        duration: int = 6,
-        before: str = 'label.color.alpha=0.0',
-        after: str = 'label.color.alpha=1.0',
+        curve: str = "linear",
+        duration: int = 10,
+        before: str = "label.color.alpha=0.0",
+        after: str = "label.color.alpha=1.0",
     ) -> Any:
         try:
             self.animate(curve=curve, duration=duration, animation=before)
